@@ -163,8 +163,8 @@ CompositionMarker\
     cudart64_12.dll ...       <- CUDA runtime, shared
     llama-cuda\ llama-vulkan\ llama-cpu\
   models\
-    Qwen3.8-27B-UD-Q4_K_M.gguf    <- High Quality, used at 15GB VRAM and above
-    Qwen3.8-27B-UD-IQ2_XXS.gguf   <- Low Quality, used below that
+    Qwen3.8-27B-i1-IQ4_XS-GGUF-Smaller.gguf  <- High Quality, 15GB VRAM and above
+    Qwen3.8-27B-UD-IQ2_XXS.gguf              <- Low Quality, used below that
     mmproj-F16.gguf               <- the vision projector; ships in the zip
   prompts\
     _shared.txt  transcribe.txt  mark.txt
@@ -281,8 +281,20 @@ The prompt is the load-bearing part. It must insist on:
 - `[?]` for an unreadable word, `guess[?]` for a doubtful one, never a guessed sentence.
 - `NO_TEXT_FOUND` for a blank page or a photograph of something else.
 
-Strip code fences and the occasional "Here is the text of the page:" — models emit both
-despite being told not to.
+Strip code fences and the preamble the model writes anyway. The prompt says "reply with
+the text of the page and nothing else. No preamble, no explanation, no closing remark",
+and the low-quality quant ignores it — one run opened with two whole paragraphs addressed
+to the child ("*I have to say, I am really impressed by your writing… I am going to read
+through your writing and correct some of the words*") before the composition began, and
+that text then reaches the marking as though the child wrote it.
+
+So `pipeline._clean_page` works on **paragraphs**, not on one line, and every pattern it
+matches names the writing or the page rather than a verb. That distinction is the safety
+margin: an earlier draft matched `I (am going to|will) (read|correct…)` and a test caught
+it stripping *"I am going to read my new book today"*, which is a composition. It removes
+at most three paragraphs from each end, refuses to run if that would take half the reply,
+and **logs what it removed** — a preamble dropped in silence is indistinguishable from one
+that was never there.
 
 **Keep this prompt short.** It grew to four times its length one well-meant rule at
 a time, and a 2-bit model cannot hold a long instruction: it began writing preambles,
@@ -450,7 +462,8 @@ what the small model can actually do.
 half the time, reading the first line as a heading to strip. Where a requirement is
 mechanical, do it mechanically.
 
-Both are text-only calls with thinking off.
+Both are text-only. The minimal correction runs with thinking off; the improved rewrite
+runs with it on, bounded by `llm.reasoning_budget` — see §10.2.
 
 ---
 
@@ -531,14 +544,15 @@ what holds the word ceiling**, measured: with it, three runs landed within 5% of
 original; without it, the rewrite came back 15% short twice and over the 105% ceiling
 once, breaking §8 at both ends.
 
-It needs room for it, and **the reasoning is unbounded.** `max_tokens` covers the
-reasoning as well as the answer; at 8,000 the cap landed mid-thought and the call returned
-an empty `content` — a total failure rather than a truncation. `max_improved_tokens` is
-12,000, which is better and is not a cure: measured reasoning ran from 9,815 to over
-12,000 tokens on one script, so some calls still fall through to the retry. It cannot be
-raised to the context ceiling either, because the prompt carries the whole composition.
-`reasoning_effort` does not help: `low` spent the same 8,000 and also returned nothing.
-See BUILD_NOTES §7.6g, which sets out the two real fixes.
+It needs room for it, and **the reasoning is bounded at the server, not by
+`max_tokens`.** Those are different things: `max_tokens` bounds the *generation*, so when
+it runs out mid-thought the generation simply ends, `content` is empty, and a truncation
+presents as total failure. `--reasoning-budget` (§10.1) closes the thinking block instead
+and lets the model write. Measured reasoning ran from 9,815 to over 12,000 tokens on one
+script before the budget existed, and the marking and the rewrite both overran — the
+rewrite on *every* quantisation tried, which made it the prompt rather than the weights.
+`reasoning_effort` is not the lever either: `low` spent the same 8,000 and also returned
+nothing. See BUILD_NOTES §7.6g and §7.6p.
 
 `reasoning_effort` accepts **`xhigh`, `medium`, `low` only**. Anything else raises inside
 the Jinja template and surfaces as HTTP 500, so validate before dispatch.

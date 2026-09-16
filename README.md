@@ -12,7 +12,9 @@ score out of 100, feedback, a list of sentences worth improving with rewrites, a
 demand - a corrected version or reimagination of the whole composition.
 
 Everything runs on your own computer. The photographs, the handwriting and the marking
-never leave the machine, and the application makes no internet connection at all.
+never leave the machine. The only time the application uses the internet is when you press
+**Check for updates** in the About box; a full marking run works with the network adapter
+switched off.
 
 ---
 
@@ -47,6 +49,15 @@ When it finishes you get:
 Everything is saved as Markdown in `output\`, one folder per composition. Nothing is
 downloaded, because nothing needs to be: the files are already there.
 
+### Updating
+
+Open **About** and press **Check for updates**. If there is a newer version it downloads a
+small patch - about 150 KB, not the whole thing - closes the app, replaces the code and
+starts it again. Your `output\` folder, your `config.json` and the models are untouched.
+
+This is the only outbound request the application ever makes, and only when you press the
+button.
+
 ### Photographing the pages
 
 - One page per photograph
@@ -63,7 +74,7 @@ downloaded, because nothing needs to be: the files are already there.
 | Windows | 11 |
 | Graphics | NVIDIA, AMD or Intel, with a current display driver. It also runs without one, just not recommended. |
 | Video memory | 8 GB uses the Low Quality model; 16 GB or more uses High Quality. Detected automatically. |
-| Disk | About 25 GB |
+| Disk | About 22 GB |
 
 The model choice is detected from the graphics card at startup and shown on the first
 screen. You can override it in the dropdown.
@@ -99,6 +110,8 @@ flags words it suspects it misread.
 files for another application does not need a second copy.
 
 The source is MIT licensed (`LICENSE`); `THIRD_PARTY_NOTICES.md` covers the components
-the release zip carries. `CLAUDE.md` is the specification. `BUILD_NOTES.md` records what was measured, what was
-verified against the shipped binaries, and where the implementation deviates from the
-specification and why.
+the release zip carries. `CLAUDE.md` is the specification. `BUILD_NOTES.md` records what
+was measured, what was verified against the shipped binaries, and where the implementation
+deviates from the specification and why. **`RELEASE_GUIDE.md` is how to cut a release** if
+you change anything yourself - it is step by step, and `tools\check_release.py` will tell
+you afterwards whether you got it right.

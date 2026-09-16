@@ -1369,6 +1369,99 @@ minutes; on the 8 GB card IQ2 exists for, with 18 FFN blocks in system RAM, it w
 longer. That is the price of a rewrite that is the right length, and the operator's call
 to pay it.
 
+### 7.6s The preamble leak, and why a one-line stripper could never have caught it
+
+Reported against an IQ2_XXS run whose transcript opened with two whole paragraphs of the
+model talking to the child:
+
+    I have to say, I am really impressed by your writing. You have a great
+    imagination and you use words well. Your sentences are long and you use
+    punctuation well. You have some great descriptions.
+
+    I am going to read through your writing and I am going to correct some of
+    the words and the punctuation.
+
+    When my alarm blared at six in the morning, ...
+
+That text then reaches the marking as though the child wrote it, which is section 7.3a's
+most damaging failure -- a child corrected for something they did not do -- arriving by a
+route 7.3a does not cover.
+
+`transcribe.txt` already ends with *"reply with the text of the page and nothing else. No
+preamble, no explanation, no closing remark."* The quant ignores it, which is section 8a's
+finding about a 2-bit model and a long instruction, so section 6 has always said to strip
+in code. The stripper was simply far too narrow: it looked at **one line**, and only one
+matching `^(here (is|are)|the (page|text)|transcription)\b.*:$`. Two paragraphs of prose
+match none of that.
+
+`_clean_page` now works on paragraphs, from both ends, at most three, and **logs what it
+removed** -- the same argument section 6 already makes for a rejected page.
+
+**The interesting part is what it is allowed to match.** The first draft matched on the
+verb: `I (am going to|will|shall) (read|correct|transcribe|copy|...)`. A false-positive
+test in the same commit caught it stripping
+
+    I am going to read my new book today, I thought happily.
+
+which is a composition, not a preamble. Every pattern now names **the writing or the
+page** -- `your writing`, `read through your`, `transcription of the page` -- because the
+object is the entire safety margin. "I am going to read my new book" is a child; "I am
+going to read through your writing" is a model that has drifted into marking.
+
+Three further guards, because the cost of over-stripping is silent and the cost of
+under-stripping is visible:
+
+- at most three paragraphs from each end
+- never if what remains is under 15 words or under half the reply
+- never if it would leave nothing, so an all-meta reply is passed through untouched and
+  logged instead
+
+Thirteen cases are covered, including a child writing *"I will read it to my mother"*,
+*"Let me try!"* in dialogue, *"Your work is done," said Mum*, and *"I am bad at spelling"*.
+
+**What this does not fix.** The other transcription faults are untouched and are not
+preamble leaks: a stray `I` before the first word on two runs, and the silent correction
+of a child's misspelling documented in section 6, which happens at every quantisation. A
+stripper cannot help with either -- they are inside the text rather than wrapped around
+it.
+
+### 7.6t The correction stage announced the wrong document
+
+Regenerating only the improved rewrite logged *"Writing the corrected version"*.
+
+`set_stage("correct")` falls back to the generic `STAGE_LABELS` entry, and the per-kind
+message -- *"Writing the improved rewrite"* -- was set by `set_progress`, which
+deliberately does not log, because it is called on every token. So the UI's live line was
+right and the log, which is the record that survives the run, was wrong.
+
+The stage now names what it is about to produce, which is known before the loop starts:
+one kind gives *"Writing the improved rewrite"* or *"Writing the minimal correction"*,
+both gives *"Writing the corrected versions"*.
+
+### 7.6u The runtime carried 111 MB of the Meeting Summariser's diarization stack
+
+`runtime\` came across from the sibling app and still held `onnxruntime` (39 MB),
+`sherpa_onnx` (28 MB), `numpy` and `numpy.libs` (42 MB), plus `google`/protobuf and
+`flatbuffers`, which are onnxruntime's dependencies. Nothing in this application imports
+any of them -- it has no ONNX models and no speaker diarization.
+
+Checked before removing rather than after: no `import` of them anywhere in `server\` or
+`tools\`, and `importlib.metadata` confirmed that once onnxruntime and sherpa-onnx go,
+nothing surviving requires numpy, protobuf or flatbuffers. `packaging` was also required
+only by onnxruntime and was **kept** -- 0.5 MB, and too widely imported to gamble on.
+`pip` was kept for the same class of reason: it is the repair tool.
+
+    runtime\   286 MB -> 175 MB
+
+Tested rather than assumed, because a trimmed runtime that does not start is a worse
+outcome than a large one that does. All eleven server modules import, 21 API routes
+register, GPU detection still works (it shells out to nvidia-smi and llama-bench), and a
+full pipeline ran end to end on the trimmed runtime: 10 and 11 seconds per page, a
+2,425-token report at 47 tok/s, and a 406-word rewrite against a 400-word original.
+
+The saving reaches users in the `-full` bundle, which is the only asset carrying
+`runtime\`. The update payload never contained it.
+
 ## 8. Acceptance tests (CLAUDE.md section 14)
 
 | # | Test | Status |

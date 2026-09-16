@@ -49,8 +49,12 @@ BUNDLED_FILES = ("models/mmproj-F16.gguf",)
 SKIP_PARTS = {"__pycache__"}
 
 # Tracked so a release is reproducible from the repository, but development
-# tooling has no business in an install.
-EXCLUDE_PREFIXES = ("tools/",)
+# material has no business in an install. RELEASE_GUIDE.md is committed rather
+# than gitignored -- the sibling app keeps its copy out of git entirely, and
+# then it lives on exactly one machine and is lost on a fresh clone -- so it is
+# excluded here instead: versioned for whoever cuts the release, absent from
+# what a user unzips.
+EXCLUDE_PREFIXES = ("tools/", "RELEASE_GUIDE.md")
 
 # config.json is the operator's file: CLAUDE.md section 4 says they edit it in
 # Notepad, and config.py merges whatever is there over its own _DEFAULTS, so the

@@ -138,7 +138,7 @@ def transcribe_pages(job: Job, server: llm.LlamaServer, cfg: dict) -> str:
         # calls also use: a rewritten composition may separate its paragraphs
         # with a single newline, and joining those would collapse the whole
         # piece into one block.
-        cleaned = _clean_page(text)
+        cleaned = _clean_page(text, log=job.log)
         if cleaned != NO_TEXT:
             cleaned = _unwrap(cleaned)
         if cleaned == NO_TEXT or not cleaned:
@@ -177,18 +177,122 @@ def _snippet(text: str, limit: int = 220) -> str:
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
 
 
-def _clean_page(text: str) -> str:
-    """Strip the wrappers a model reaches for even when told not to."""
+# Meta-commentary the model writes *about* the task instead of doing it. Every
+# pattern here is about the writing or the act of transcribing, never about
+# anything a child narrates -- that distinction is the whole safety margin.
+#
+# "I am going to read through your writing and correct some of the words" is a
+# model that has drifted into marking; "I am going to the beach" is a
+# composition. Matching on "your writing" and "read through your" rather than
+# on "I am going to" is what keeps the second one safe.
+# Every pattern names the writing or the page. An earlier draft matched on the
+# verb alone -- "I (am going to|will) (read|correct|...)" -- and a test caught it
+# stripping "I am going to read my new book today, I thought happily.", which is
+# a composition and not a preamble. Naming the object is the safety margin.
+_META_MARKERS = (
+    r"\byour (writing|composition|essay|handwriting)\b",
+    r"\b(read|go|look) (through|over) your\b",
+    r"\bI (am going to|will|shall) (transcribe|copy out|type out)\b",
+    r"\b(I am|I'm) (not sure|unsure) (I|whether I) can read\b",
+    r"\bI (cannot|can't|could not) (quite )?read (this|it|the "
+    r"(page|writing|handwriting|text))\b",
+    r"\b(here|this|below) is the (text|transcription|content)\b",
+    r"\btranscription of the (page|text|composition|image)\b",
+    r"\b(copying|transcribing) (out )?the (page|text|image)\b",
+    r"\blet me (transcribe|copy out|read the page)\b",
+    r"\bas (written|it is written) on the (page|image)\b",
+    r"\bthe (child|student|writer) (has )?(written|wrote)\b",
+)
+_META_RE = re.compile("|".join(_META_MARKERS), re.IGNORECASE)
+
+# A single leading line of the "Here is the text of the page:" shape, which is
+# the form the instruction-following models reach for.
+_LEAD_LABEL_RE = re.compile(
+    r"^(here (is|are)|the (page|text)|transcription)\b.*:$", re.IGNORECASE)
+
+# Bounds on how much may be thrown away. Meta-commentary is short and the
+# composition is not, so anything that wants to remove most of the reply is
+# misfiring and must be left alone -- a transcript with a preamble on it is a
+# visible fault, and a transcript with its first half missing is not.
+_MAX_META_PARAGRAPHS = 3
+_MIN_KEEP_FRACTION = 0.5
+_MIN_KEEP_WORDS = 15
+
+
+def _is_meta(paragraph: str) -> bool:
+    return bool(_META_RE.search(paragraph))
+
+
+def _strip_meta(paragraphs: list, from_end: bool = False) -> tuple:
+    """Drop meta-commentary paragraphs from one end. Returns (kept, dropped)."""
+    kept = list(paragraphs)
+    dropped = []
+    for _ in range(_MAX_META_PARAGRAPHS):
+        if len(kept) <= 1:
+            break
+        index = -1 if from_end else 0
+        if not _is_meta(kept[index]):
+            break
+        dropped.append(kept.pop(index))
+    return kept, dropped
+
+
+def _clean_page(text: str, log=None) -> str:
+    """Strip the wrappers a model reaches for even when told not to.
+
+    The prompt says "reply with the text of the page and nothing else. No
+    preamble, no explanation, no closing remark", and the low-quality quant
+    ignores it -- BUILD_NOTES section 8a on why a 2-bit model cannot hold a
+    long instruction. One run opened with two whole paragraphs addressed to the
+    child ("I have to say, I am really impressed by your writing... I am going
+    to read through your writing and correct some of the words") before the
+    composition started. That text then reaches the marking as though the child
+    wrote it, which is section 7.3a's most damaging failure arriving by a
+    different route.
+
+    So this works on paragraphs rather than on one line, and it reports what it
+    removed: a preamble dropped in silence is indistinguishable from one that
+    was never there, and the two need opposite responses.
+    """
     text = (text or "").strip()
     text = _FENCE.sub("", text).strip()
     if text.upper().startswith(NO_TEXT):
         return NO_TEXT
-    # An occasional "Here is the text of the page:" survives the instruction.
+
+    # The single-line label form, which carries no blank line after it.
     lines = text.splitlines()
-    if lines and re.match(r"^(here (is|are)|the (page|text)|transcription)\b.*:$",
-                          lines[0].strip(), re.IGNORECASE):
+    if lines and _LEAD_LABEL_RE.match(lines[0].strip()):
+        if log:
+            log("transcribe: dropped a label line - %s" % lines[0].strip()[:80])
         lines = lines[1:]
-    return "\n".join(lines).strip()
+    text = "\n".join(lines).strip()
+
+    paragraphs = [p for p in re.split(r"\n\s*\n", text) if p.strip()]
+    if len(paragraphs) <= 1:
+        return text
+
+    original_words = len(text.split())
+    kept, dropped = _strip_meta(paragraphs)
+    kept, dropped_end = _strip_meta(kept, from_end=True)
+    dropped += dropped_end
+    if not dropped:
+        return text
+
+    candidate = "\n\n".join(kept).strip()
+    words = len(candidate.split())
+    if words < _MIN_KEEP_WORDS or words < original_words * _MIN_KEEP_FRACTION:
+        # Removing this much means the match was wrong about what it found.
+        if log:
+            log("transcribe: left a suspected preamble in place, removing it "
+                "would have taken %d of %d words"
+                % (original_words - words, original_words))
+        return text
+
+    if log:
+        for piece in dropped:
+            log("transcribe: dropped a preamble the model added - %s"
+                % " ".join(piece.split())[:90])
+    return candidate
 
 
 def _size_of(text: str, language: str) -> str:
@@ -716,6 +820,13 @@ def run(job: Job) -> None:
         server.stop()
 
 
+def _correction_stage_label(kinds: list) -> str:
+    """What to call this stage, given what it is about to produce."""
+    if len(kinds) == 1:
+        return "Writing the %s" % CORRECTION_LABELS[kinds[0]].lower()
+    return "Writing the corrected versions"
+
+
 def run_correction(job: Job) -> None:
     """The Generate and Download button on the finished page."""
     cfg = config.load_config()
@@ -733,7 +844,12 @@ def run_correction(job: Job) -> None:
     try:
         job.set_stage("load")
         server.start()
-        job.set_stage("correct")
+        # Name what is actually being written. set_stage falls back to the
+        # generic STAGE_LABELS entry, and the per-kind message below is set by
+        # set_progress, which deliberately does not log -- so regenerating the
+        # rewrite alone used to announce "Writing the corrected version" and
+        # leave that in the log as the only record of the stage.
+        job.set_stage("correct", _correction_stage_label(kinds))
         written = []
         for position, kind in enumerate(kinds):
             job.check_cancelled()
