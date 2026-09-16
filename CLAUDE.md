@@ -758,7 +758,7 @@ The build is done when all of these pass:
   used instead.
 - Measured seconds per page for transcription, and seconds for the marking call, on each
   backend available.
-- Peak VRAM with the projector loaded, and whether `OVERHEAD_GB` needs adjusting.
+- Peak VRAM with the projector loaded, and whether `OVERHEAD_GIB` needs adjusting.
 - How accurate the transcription actually was on real handwriting, page by page — this is
   the number the whole app rests on.
 - Whether the low-quality model is fit for this task, with evidence.

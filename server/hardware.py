@@ -32,7 +32,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # once the driver has taken its share, and a threshold that a 16 GB card fails
 # would be worse than useless.
 #
-# The high-quality model needs 13.54 + OVERHEAD_GB = 15.54 GB to sit entirely
+# The high-quality model needs 13.54 + OVERHEAD_GIB = 15.54 GB to sit entirely
 # on the card, so a reading between this threshold and that figure takes a
 # small FFN offload rather than none. That is the intended behaviour: the
 # alternative is dropping such a machine to a 2-bit quant over a few hundred
@@ -54,7 +54,19 @@ HQ_MIN_VRAM_MB = 15000
 # does not hard-fail, which makes over-offloading the worse mistake of the two:
 # it guarantees CPU execution for layers that would have fitted, while
 # under-offloading merely lets the pager sort it out.
-OVERHEAD_GB = 2.0
+OVERHEAD_GIB = 2.0
+
+# What the MTP draft context costs on top of OVERHEAD_GIB, when the weights
+# carry the layer and speculative decoding is switched on. Measured as the
+# difference between the same model loaded with and without --spec-type
+# draft-mtp: 15,837 MiB against 14,895 on a 16311 MiB card.
+#
+# It is separate from OVERHEAD_GIB because it is conditional -- IQ2_XXS has no
+# MTP layer and pays nothing -- and because leaving it out of the allowance is
+# what let a 13.27 GiB model be placed with no offload at all and then thrash:
+# 13.27 + 2.0 fits in 15.93 and 13.27 + 2.8 does not, and the card agreed with
+# the second sum. Transcription fell to 1.8 tok/s from 22. BUILD_NOTES 7.6v.
+MTP_DRAFT_GIB = 0.8
 
 # Qwen3.8-27B reports 65 blocks, the last of which is the multi-token
 # prediction layer. The 64 transformer blocks are 0-63.
@@ -422,6 +434,29 @@ def model_path(key: str):
     return config.models_dir() / BY_KEY[key]["file"]
 
 
+def model_gib(key: str) -> float:
+    """The weights' real size in GiB, measured from the file where possible.
+
+    The table's `size_gb` figures are decimal gigabytes -- bytes / 1e9, which is
+    how model files are advertised -- while `vram_mb / 1024` is GiB. Mixing them
+    overstates every model by about 7% and offloads more than it has to. On this
+    16311 MiB card it computed a three-block offload for a 14.25 GB model that
+    in fact loads whole, with the vision projector and the MTP draft context
+    alongside it.
+
+    Carried over from the Meeting Summariser, which had already fixed this; the
+    copy here predated the fix.
+
+    Stat the file so the number is neither unit-confused nor stale when a file
+    is replaced -- `paths.models_dir` can point at weights this table has never
+    seen, and an operator who swaps a file keeps the old figure otherwise.
+    """
+    path = model_path(key) if key in BY_KEY else None
+    if path is not None and path.exists():
+        return path.stat().st_size / float(2 ** 30)
+    return BY_KEY[key]["size_gb"] * 1e9 / float(2 ** 30)
+
+
 
 
 def rewrite_thinking(key: str, default: bool = True) -> bool:
@@ -519,19 +554,24 @@ def offload_regex(key: str, vram_mb: int) -> str:
     hard-coded: a regex written for a 16 GB card is simply wrong on any other.
     Keep everything on the GPU that fits, and push down only the excess.
     """
-    model = BY_KEY[key]
     if vram_mb <= 0:
         # No GPU information. Assume the worst rather than failing to allocate.
         return _regex_for(40)
 
-    available_gb = vram_mb / 1024.0
-    needed_gb = model["size_gb"] + OVERHEAD_GB
-    deficit_gb = needed_gb - available_gb
-    if deficit_gb <= 0:
+    # Both sides in GiB. See model_gib: they used not to be.
+    available_gib = vram_mb / 1024.0
+    size_gib = model_gib(key)
+    overhead_gib = OVERHEAD_GIB
+    # The draft context is only allocated for weights that carry the layer.
+    path = model_path(key) if key in BY_KEY else None
+    if path is not None and model_has_mtp(path):
+        overhead_gib += MTP_DRAFT_GIB
+    deficit_gib = (size_gib + overhead_gib) - available_gib
+    if deficit_gib <= 0:
         return ""
 
-    per_layer_gb = model["size_gb"] * FFN_FRACTION / NUM_LAYERS
-    layers = min(NUM_LAYERS, int(deficit_gb / per_layer_gb) + 1)
+    per_layer_gib = size_gib * FFN_FRACTION / NUM_LAYERS
+    layers = min(NUM_LAYERS, int(deficit_gib / per_layer_gib) + 1)
     return _regex_for(NUM_LAYERS - layers)
 
 

@@ -130,9 +130,9 @@ keys and values: about 32 KB per token with `q8_0` keys and values.
 Half a gigabyte back, on a card that now also has to hold `mmproj-F16.gguf` at 0.86 GB
 plus its image-encode buffers.
 
-### 3.2 `OVERHEAD_GB` raised from 1.5 to 2.0 (required)
+### 3.2 `OVERHEAD_GIB` raised from 1.5 to 2.0 (required)
 
-`hardware.offload_regex` sizes the FFN split from `model size + OVERHEAD_GB` against
+`hardware.offload_regex` sizes the FFN split from `model size + OVERHEAD_GIB` against
 measured VRAM. The meeting app allowed 1.5 GB for a 32k KV cache and compute buffers.
 Here the context is half the size but the vision projector is new:
 
@@ -704,7 +704,7 @@ measured on real handwriting rather than a rendered font.
 
 ### 7.6a Why it is faster, which is arithmetic rather than luck
 
-`OVERHEAD_GB = 2.0` against a 16311 MiB card leaves 15.93 GB available, so:
+`OVERHEAD_GIB = 2.0` against a 16311 MiB card leaves 15.93 GB available, so:
 
 | Model | File | Needed | `offload_regex` on this card |
 |---|---|---|---|
@@ -733,7 +733,7 @@ and 15.5 GB takes a small offload instead of none, which is the right answer for
 | Peak VRAM with the projector | - | - | **15.1 GB of 16.3** |
 | Load from warm cache | 5.6 s | 8.6 s | 7 s |
 
-Peak VRAM leaves about 1.2 GB spare, so **`OVERHEAD_GB` does not need raising** for this
+Peak VRAM leaves about 1.2 GB spare, so **`OVERHEAD_GIB` does not need raising** for this
 quant on this card. It is tight enough that it should not be lowered either.
 
 ### 7.6c Transcription: content-identical to Q4_K_M
@@ -1027,7 +1027,7 @@ app itself on the same two photographs:
 | Peak VRAM, both pages encoded | — | **15,837 MiB of 16,311** |
 
 **474 MB spare at peak**, sampled every second across both image encodes, and no
-allocation failure. `OVERHEAD_GB` stays at 2.0: raising it to cover the draft context
+allocation failure. `OVERHEAD_GIB` stays at 2.0: raising it to cover the draft context
 would compute an FFN offload for a model that demonstrably fits, which is the worse
 mistake of the two per the note on that constant.
 
@@ -1308,13 +1308,17 @@ layer that IQ2 lacks, so it reasons at 50 tok/s against IQ2's 35.
 It is still the wrong model for the job, for the reason the operator raised: Low Quality
 exists for an 8 GB card, and IQ3 does not fit one.
 
-| on 8,192 MiB | file | FFN blocks pushed to system RAM |
-|---|---|---|
-| IQ2_XXS | 7.27 GB | **18** |
-| IQ3_XXS | 10.93 GB | **44** |
-| IQ4_XS | 13.54 GB | 54 |
+| on 8,192 MiB | file | real GiB | FFN blocks pushed to system RAM |
+|---|---|---|---|
+| IQ2_XXS | 7.27 GB | 6.77 | **11** |
+| IQ3_XXS | 10.93 GB | 10.18 | **40** |
+| IQ4_XS | 13.54 GB | 12.61 | 51 |
 
-44 of 64 blocks on the processor, plus MTP's ~0.8 GB of draft context, on the machines
+*(Corrected in 7.6v. The figures first published here were 18, 44 and 54, computed with the
+unit bug that overstated every model by 7%. The conclusion is unchanged -- IQ3 is still
+nearly four times IQ2's offload -- but the numbers were too pessimistic.)*
+
+40 of 64 blocks on the processor, plus MTP's ~0.8 GiB of draft context, on the machines
 where IQ2 is chosen precisely because nothing larger fits. Its speed advantage is measured
 on a 16 GB card and would evaporate on the card that matters.
 
@@ -1365,7 +1369,7 @@ prompt problem rather than a quantisation one.
 
 **What it costs.** Up to 7,000 tokens of thinking on the model chosen for the smallest
 cards, where generation is slowest. On a 16 GB card at ~35 tok/s that is around three
-minutes; on the 8 GB card IQ2 exists for, with 18 FFN blocks in system RAM, it will be
+minutes; on the 8 GB card IQ2 exists for, with 11 FFN blocks in system RAM, it will be
 longer. That is the price of a rewrite that is the right length, and the operator's call
 to pay it.
 
@@ -1461,6 +1465,117 @@ full pipeline ran end to end on the trimmed runtime: 10 and 11 seconds per page,
 
 The saving reaches users in the `-full` bundle, which is the only asset carrying
 `runtime\`. The update payload never contained it.
+
+### 7.6v Two bugs in the placement arithmetic, found by testing a model that exposed them
+
+Asked to compare `Qwen3.8-27B-UD-IQ4_XS` (14.25 GB) against the shipping
+`i1-IQ4_XS-Smaller` (13.54 GB). The comparison never finished, because setting it up
+uncovered two faults in `offload_regex` -- the second of which the first had been hiding.
+
+#### The units were mixed, and the operator spotted it
+
+`available_gb = vram_mb / 1024.0` is **GiB**. `size_gb` in the model table is **decimal
+gigabytes**, which is how model files are advertised. Comparing them overstated every
+model by about 7%:
+
+| | `size_gb` | real GiB |
+|---|---|---|
+| IQ2_XXS | 7.30 | 6.77 |
+| IQ3_XXS | 10.93 | 10.18 |
+| i1-IQ4_XS | 13.54 | 12.61 |
+| UD-IQ4_XS | 14.25 | 13.27 |
+
+**The Meeting Summariser had already fixed this.** Its `hardware.py` carries a `model_gib`
+helper whose docstring names the same mixing and records the same consequence; this app's
+copy predates the fix. Ported unchanged, including the decision to **stat the file** rather
+than trust the table -- `paths.models_dir` can point at weights the table has never seen,
+and an operator who swaps a file would otherwise keep the old figure. `OVERHEAD_GB` is now
+`OVERHEAD_GIB`, so the unit is in the name.
+
+Figures published earlier in these notes were computed with the bug and are corrected in
+7.6q: on an 8 GB card IQ2_XXS needs 11 FFN blocks in system RAM rather than 18, IQ3_XXS 40
+rather than 44, IQ4_XS 51 rather than 54. The conclusions those numbers supported are
+unchanged.
+
+#### The overhead never counted the MTP draft context
+
+Fixing the units alone would have made placement **worse**, which is the part worth
+remembering. `OVERHEAD_GIB = 2.0` is itemised in 3.2 as the KV cache (0.53), the projector
+(0.86) and compute scratch (0.60). The MTP draft context is a further ~0.8 GiB and was
+never in that allowance -- 7.6i measured it directly, as 15,837 MiB against 14,895 for the
+same model with and without `--spec-type draft-mtp`, and the number went unused.
+
+The 7% overstatement had been quietly paying for it. Remove the padding and the app places
+a 13.27 GiB model with no offload at all, on a card where it does not fit:
+
+| | size | + 2.0 | + 2.8, MTP counted | what the card did |
+|---|---|---|---|---|
+| i1-IQ4_XS | 12.61 | 14.61 ✓ | **15.41 ✓** | 474 MiB spare, full speed |
+| UD-IQ4_XS | 13.27 | 15.27 ✓ | **16.07 ✗** | 323 MiB spare, collapsed |
+
+`MTP_DRAFT_GIB = 0.8` is now added to the overhead, and only for weights that carry the
+layer -- IQ2_XXS has none and pays nothing.
+
+#### What the collapse actually was, which is not what it first looked like
+
+The first diagnosis here was "the model is thrashing", and it was wrong. Text generation
+was **fine**: on the very same server and the same run, the marking call ran at 36-38
+tok/s while transcription ran at 1.8-2.3. Weights spilling to host memory would have
+slowed both.
+
+What starves is the **vision encode specifically**. It is a large transient allocation on
+top of everything already resident, and with 323 MiB spare it has nowhere to go.
+
+| UD-IQ4_XS, one run | |
+|---|---|
+| transcription, image attached | 121-134 s/page, **1.8-2.3 tok/s** |
+| marking, text only | **36-38 tok/s** |
+
+There is a tempting line in the server log at load:
+
+    common_fit_params: failed to fit params to free device memory:
+                       n_gpu_layers already set by user to 99, abort
+
+**It is not the diagnostic it looks like, and it was briefly mistaken for one here.** It
+says that llama.cpp's automatic parameter fitting was *skipped* because `--n-gpu-layers`
+is pinned -- which this app always does -- not that the model failed to fit. It appears
+for the larger quants whether they fit or not: it is present in the i1 runs that transcribe
+a page in ten seconds, and present in the UD run without the projector that generates at
+49.6 tok/s. It is absent for IQ2_XXS and IQ3_XXS only because those are small enough that
+the fitter had nothing it wanted to change.
+
+Do not grep for it to explain a slow machine. The measurements that do discriminate are
+the ones above: seconds per page against tokens per second on a text-only call, and the
+VRAM headroom at peak.
+
+#### Why the sibling sees 40+ tok/s on the same file
+
+The operator's challenge -- the Meeting Summariser runs this exact model at over 40 tok/s
+-- is correct, and the two numbers were never measuring the same work. **That application
+has no vision path at all**: `mmproj` appears zero times in its `server/llm.py`. It never
+loads the 0.86 GiB projector and never performs an image encode.
+
+Measured here, same model, same MTP, same card, the projector the only difference:
+
+| UD-IQ4_XS | VRAM | text generation |
+|---|---|---|
+| with `--mmproj` | 15,950 MiB, 361 spare | 36-38 tok/s, vision 1.8-2.3 |
+| without `--mmproj` | **15,176 MiB, 1,135 spare** | **49.6 tok/s** |
+
+49.6 tok/s is the sibling's number reproduced. On text this app is as fast; it simply has
+to carry something the sibling does not.
+
+#### The verdict on UD-IQ4_XS
+
+**Not adopted.** It is 0.71 GB larger than the shipping quant for no measured benefit, and
+this application must hold a vision projector that the sibling does not. On a 16 GB card
+that difference is the whole margin. The quality comparison was abandoned unfinished at
+the operator's instruction, because the placement question settles it without one: a model
+that transcribes a page in 121 seconds instead of 10 is not a candidate, whatever its
+output looks like.
+
+The general point is the one to keep: **a model that fits the Meeting Summariser does not
+necessarily fit this app.** Same weights, same card, 0.86 GiB less room.
 
 ## 8. Acceptance tests (CLAUDE.md section 14)
 
