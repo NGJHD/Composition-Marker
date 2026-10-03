@@ -34,6 +34,16 @@ where it was changed, the reason is given. `BUILD_NOTES.md` records what was mea
      marking run with the adapter disabled — remains true and remains required.
    - The child's work is never part of any request. The update path sends nothing but an
      HTTP GET; no composition, no photograph, no report, no identifier.
+
+   **A second exception, also at the operator's instruction: the web UI may be served to
+   the local network.** `config.json` `server.host` (default `127.0.0.1`) is read by
+   `run.bat` through `server\bind.py`; set to `"0.0.0.0"` the app can be opened from
+   another computer on the same network. This is inbound only and changes nothing about
+   what the app sends out. It has **no login**: anyone on that network can see every
+   report, so the default stays `127.0.0.1`, an unreadable or invalid value falls back to
+   it, and the shipped `config.json` must never carry anything else. The console prints
+   the network address and that warning whenever it is not `127.0.0.1`. "Open output
+   folder" still opens on the PC running the app.
 2. **No installation steps.** The end user unzips a folder and double-clicks `run.bat`.
    No Python installer, no CUDA toolkit, no pip.
 3. **No PyTorch.** Anywhere. This is the constraint that shapes the whole architecture.
@@ -717,7 +727,8 @@ composition behind it and returns to that.
 - Do not reference any external URL from the frontend, with the single exception of
   the update button's link to this app's own GitHub release page (§0). No fonts, no
   CDN scripts, no analytics, no images.
-- Do not bind the server to anything except `127.0.0.1`.
+- Do not bind the server to anything except `127.0.0.1`, unless the operator has set
+  `server.host` in `config.json` (§0). llama-server always stays on `127.0.0.1`.
 - Do not write to `%APPDATA%`, `%USERPROFILE%` or the registry. Everything stays inside
   the app folder so the whole thing is portable and deletable.
 - Do not claim the marking is an official MOE scheme.

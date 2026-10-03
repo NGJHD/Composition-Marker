@@ -281,7 +281,10 @@ _DEFAULTS = {
     },
     "gpu": {"backend": "auto"},
     "paths": {"models_dir": "models"},
-    "server": {"port": 8000},
+    # host: 127.0.0.1 keeps the app on this PC alone. "0.0.0.0" lets other
+    # computers on the network open it -- with no login, so anyone on that
+    # network can see every report. The operator's choice; see CLAUDE.md s.0.
+    "server": {"port": 8000, "host": "127.0.0.1"},
 }
 
 

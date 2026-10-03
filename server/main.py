@@ -1,6 +1,7 @@
 """FastAPI app: static frontend, page uploads, SSE progress, cancellation.
 
-Bound to 127.0.0.1 only, never 0.0.0.0.
+Bound to 127.0.0.1 unless config.json "server.host" says otherwise (run.bat
+reads it through server.bind). See CLAUDE.md section 0.
 """
 
 from __future__ import annotations

@@ -85,6 +85,12 @@ set "SHORTCUT=%~dp0Open Composition Marker.url"
 > "%SHORTCUT%" echo [InternetShortcut]
 >>"%SHORTCUT%" echo URL=http://127.0.0.1:%PORT%
 
+rem  The bind address comes from config.json "server.host": 127.0.0.1 unless
+rem  the operator chose otherwise (CLAUDE.md section 0). Relative path, since
+rem  the folder may contain spaces and for /f mangles nested quotes.
+set "HOST=127.0.0.1"
+for /f "delims=" %%H in ('runtime\python.exe -m server.bind host') do set "HOST=%%H"
+
 echo   [1/3] Program files found.
 echo   [2/3] Port %PORT% is free.
 echo   [3/3] Starting server; the browser opens by itself when it is ready.
@@ -95,6 +101,7 @@ echo   address into your browser:
 echo.
 echo       http://127.0.0.1:%PORT%
 echo.
+"%~dp0runtime\python.exe" -m server.bind urls %PORT%
 
 rem  Open the browser only once the server actually answers. Opening it first
 rem  races the server and leaves the page retrying against a dead socket, which
@@ -104,7 +111,7 @@ start "" /B "%~dp0runtime\python.exe" -m server.open_browser %PORT%
 rem  --timeout-keep-alive covers the long idle gaps between SSE events while a
 rem  page is being read.
 "%~dp0runtime\python.exe" -m uvicorn server.main:app ^
-  --host 127.0.0.1 ^
+  --host %HOST% ^
   --port %PORT% ^
   --timeout-keep-alive 300 ^
   --log-level warning

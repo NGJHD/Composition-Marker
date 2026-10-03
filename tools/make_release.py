@@ -69,6 +69,17 @@ EXCLUDE_PREFIXES = ("tools/", "RELEASE_GUIDE.md")
 # both.
 PAYLOAD_EXCLUDE = {"config.json"}
 
+# And when it travels, it travels as committed, never as on disk. The machine
+# that cuts releases may have its own config.json -- server.host set to
+# "0.0.0.0" to reach it from another computer, kept local with
+# skip-worktree -- and that must not become every new user's default.
+COMMITTED_ONLY = {"config.json"}
+
+
+def committed(rel: str) -> bytes:
+    return subprocess.run(["git", "show", "HEAD:" + rel], cwd=ROOT,
+                          capture_output=True, check=True).stdout
+
 
 def source_entries() -> list:
     """Every tracked file, so the zip matches the commit rather than the disk."""
@@ -83,6 +94,9 @@ def write(target: Path, extras: bool) -> None:
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for rel in files:
             if not extras and rel in PAYLOAD_EXCLUDE:
+                continue
+            if rel in COMMITTED_ONLY:
+                z.writestr("%s/%s" % (PREFIX, rel), committed(rel))
                 continue
             src = ROOT / rel
             if src.is_file():
