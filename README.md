@@ -4,21 +4,19 @@
 <br>
 <br>
 <img width="1920" height="621" alt="output" src="https://github.com/user-attachments/assets/3ef22849-6792-4322-bd2e-1e677baca397" />
-<br>
-<br>
 
-Photograph a child's handwritten composition, choose the education level (Primary 1 to JC2), press **Mark**. You get a
-score out of 100, feedback, a list of sentences worth improving with rewrites, and - on
-demand - a corrected version or reimagination of the whole composition.
+A fully offline Windows app that marks a child's handwritten composition. Photograph the pages, choose the level (Primary 1 to JC2) and press **Mark**. You get a score, feedback and suggested rewrites, all produced on your own computer.
 
-Everything runs on your own computer. The photographs, the handwriting and the marking
-never leave the machine. The only time the application uses the internet is when you press
-**Check for updates** in the About box; a full marking run works with the network adapter
-switched off.
+- **Score out of 100.** It is split into Content, Language and Organisation, in the style of MOE band marking, for English or Chinese compositions.
+- **Sentences to improve.** Each listed sentence comes with a stronger version and the reason for the change.
+- **Corrected versions on demand.** Choose a minimal correction, an improved rewrite, or both.
+- **Transcript first.** You see exactly what the model read from the handwriting, so misreadings are easy to spot.
+- **Offline and private.** Photos and results never leave the machine. The only network use is the *Check for updates* button.
+- **Runs on most PCs.** It works on NVIDIA, AMD or Intel graphics, or the CPU, and picks a model to suit the video memory.
 
----
+## Usage
 
-## Using it
+### Getting started
 
 1. Download **`Composition-Marker-vX.Y.Z-full.zip`** from the latest release and unzip it
 2. Double click on `DOWNLOAD_MODELS.bat`
@@ -49,7 +47,7 @@ When it finishes you get:
 Everything is saved as Markdown in `output\`, one folder per composition. Nothing is
 downloaded, because nothing needs to be: the files are already there.
 
-### Updating
+#### Updating
 
 Open **About** and press **Check for updates**. If there is a newer version it downloads a
 small patch - about 150 KB, not the whole thing - closes the app, replaces the code and
@@ -58,16 +56,14 @@ starts it again. Your `output\` folder, your `config.json` and the models are un
 This is the only outbound request the application ever makes, and only when you press the
 button.
 
-### Photographing the pages
+#### Photographing the pages
 
 - One page per photograph
 - Portrait photographs are fine; the rotation is handled.
 - **iPhone users:** set Settings → Camera → Formats → **Most Compatible**. Windows
   browsers cannot open HEIC files, and the app will tell you so if it meets one.
 
----
-
-## What it needs
+### What it needs
 
 | | |
 |---|---|
@@ -79,9 +75,7 @@ button.
 The model choice is detected from the graphics card at startup and shown on the first
 screen. You can override it in the dropdown.
 
----
-
-## A word about the marking
+### A word about the marking
 
 The score is a band judgement in the style of MOE marking - Content 40, Language 40,
 Organisation 20 - measured against what is expected at the level you chose. **It is not
@@ -99,9 +93,17 @@ tab against the page before taking a language deduction seriously - it is the fi
 for that reason - and the report has a *Notes on the reading* section where the model
 flags words it suspects it misread.
 
----
+## For Developers
 
-## For the operator
+**Stack:**
+
+- a Python HTTP server (`server/`) with a plain HTML/JS front end (`web/`)
+- `llama.cpp`'s `llama-server` running a local vision-language model (CUDA, Vulkan or CPU build, picked at startup)
+- prompts in `prompts/`
+
+Release tooling is in `tools/`. To run from source, you need the same `runtime\`, `bin\` and `models\` folders the full release zip ships. The easiest path is to unzip a release and work in its folder.
+
+### Configuration, licence and docs
 
 `config.json` holds every tunable. There is no settings screen. The values marked
 `"auto"` are detected per machine and an explicit value always wins.
